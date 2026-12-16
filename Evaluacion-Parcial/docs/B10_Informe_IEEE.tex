@@ -1,0 +1,294 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{enumitem}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,shapes.geometric,calc}
+\usepackage{xcolor}
+\usepackage{csquotes}
+\usepackage[hidelinks]{hyperref}
+\usepackage[backend=biber,style=apa,sorting=nyt,language=spanish]{biblatex}
+\DeclareLanguageMapping{spanish}{spanish-apa}
+\addbibresource{B10_Referencias.bib}
+\setlength{\parskip}{0pt}
+\setlist[itemize]{leftmargin=*,nosep}
+\setlist[enumerate]{leftmargin=*,nosep}
+\renewcommand{\arraystretch}{1.15}
+
+\title{Sistema multimodal de análisis de calidad y supervisión industrial mediante inteligencia artificial}
+
+\author{\IEEEauthorblockN{Alejandro Esteban Lizana Taipe}
+\IEEEauthorblockA{Ingeniería de Sistemas\\Universidad Nacional del Centro del Perú\\Huancayo, Perú}
+\and
+\IEEEauthorblockN{Elvis Alberth Loza Espinoza}
+\IEEEauthorblockA{Ingeniería de Sistemas\\Universidad Nacional del Centro del Perú\\Huancayo, Perú}
+\and
+\IEEEauthorblockN{José Michael Paredes Huarcaya}
+\IEEEauthorblockA{Ingeniería de Sistemas\\Universidad Nacional del Centro del Perú\\Huancayo, Perú}
+\and
+\IEEEauthorblockN{Elias Carlos Quispealaya Vera}
+\IEEEauthorblockA{Ingeniería de Sistemas\\Universidad Nacional del Centro del Perú\\Huancayo, Perú}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Este trabajo presenta el diseño, implementación y despliegue de un sistema de apoyo al control de calidad y la supervisión industrial compuesto por tres módulos de inteligencia artificial: clasificación visual de piezas de fundición, reconocimiento de entidades técnicas en reportes de mantenimiento y detección de anomalías en series temporales de sensores. El módulo visual adapta MobileNetV2 preentrenada en ImageNet mediante Transfer Learning y fine-tuning parcial sobre Casting Product Image Data for Quality Inspection. El módulo textual ajusta DistilBERT para reconocimiento de entidades nombradas (NER) con etiquetas BIO sobre MaintIE, considerando cinco categorías técnicas. El módulo temporal emplea un LSTM Autoencoder no supervisado sobre MetroPT-3 para reconstruir ventanas multivariantes y señalar desviaciones potenciales. Los artefactos y experimentos se registran mediante MLflow. La integración se despliega con FastAPI y una interfaz propia desarrollada en HTML, CSS y JavaScript. Además de los endpoints individuales, el servicio ofrece un endpoint de análisis que reúne las salidas disponibles en un informe estructurado con evidencias, interpretaciones y recomendaciones. La lectura favorable o desfavorable de los reportes se implementa mediante reglas lingüísticas complementarias y no se atribuye al modelo NER. En prueba, MobileNetV2 obtuvo accuracy de 99.58\% y F1 macro de 99.55\%; DistilBERT alcanzó F1 de entidades de 92.28\%; y el LSTM Autoencoder marcó 83.37\% de las ventanas de prueba como anomalías potenciales, detectando 4/4 intervalos reportados como referencia débil. Se discuten las limitaciones de las métricas, la independencia de las fuentes y el alcance de la integración, que no establece causalidad entre modalidades.
+\end{abstract}
+
+\begin{IEEEkeywords}
+control de calidad industrial, análisis multimodal, Transfer Learning, MobileNetV2, DistilBERT, NER, LSTM Autoencoder, detección de anomalías, FastAPI, MLOps.
+\end{IEEEkeywords}
+
+\section{Introducción}
+La inspección de productos manufacturados y el mantenimiento de activos industriales generan información en formatos distintos. Una fotografía puede mostrar defectos superficiales; una orden de trabajo contiene descripciones técnicas de componentes, estados y actividades; y las señales de sensores reflejan el comportamiento dinámico de una máquina. El análisis manual de estos datos por separado dificulta construir una visión operativa consistente y reproducible.
+
+El proyecto B10, denominado Control de Calidad Industrial con IA, aborda este escenario mediante tres modalidades: imagen, texto y serie temporal. La consigna del curso exige trabajar con al menos tres de las cuatro modalidades vistas durante el semestre, aplicar Transfer Learning en alguna de ellas, incorporar una tarea de NLP, utilizar un modelo preentrenado de Hugging Face y desplegar una API REST o aplicación web con al menos un endpoint funcional y documentado. También exige prácticas MLOps, uso ético de datos y código reproducible.
+
+La solución implementada reúne tres modelos entrenados por separado en una plataforma de análisis común. Esta decisión responde a la procedencia de los datos: el conjunto de imágenes representa piezas de fundición; MaintIE contiene textos breves de órdenes de mantenimiento; y MetroPT-3 registra sensores de la unidad de producción de aire de un tren. No existe evidencia de que los registros de las tres fuentes describan el mismo activo o incidente. Por ello, el sistema integra sus capacidades de análisis, pero no fusiona artificialmente sus registros ni presenta sus resultados como un diagnóstico único de una misma pieza.
+
+\subsection{Problema}
+Se requiere una herramienta reproducible que permita aplicar modelos de IA a entradas industriales heterogéneas y presentar resultados de forma accesible. El problema se concreta en tres tareas: (i) distinguir imágenes de piezas de fundición defectuosas y conformes; (ii) identificar entidades técnicas relevantes en reportes de mantenimiento; y (iii) señalar ventanas de sensores cuyo patrón se aleje del comportamiento aprendido como referencia.
+
+\subsection{Objetivo general}
+Desarrollar un sistema de análisis industrial que integre tres módulos de IA para procesar imágenes, textos técnicos y series temporales, y exponer sus funciones mediante una aplicación web y servicios REST documentados.
+
+\subsection{Objetivos específicos}
+\begin{itemize}
+  \item Adaptar MobileNetV2 mediante Transfer Learning y fine-tuning parcial para clasificar piezas de fundición en dos clases.
+  \item Ajustar DistilBERT para reconocer entidades técnicas de cinco categorías en reportes breves de mantenimiento.
+  \item Entrenar un LSTM Autoencoder no supervisado para reconstruir ventanas de sensores y detectar anomalías potenciales.
+  \item Registrar parámetros, métricas y artefactos de los experimentos, y versionar los modelos exportados.
+  \item Integrar los módulos en una aplicación web HTML, CSS y JavaScript servida por FastAPI, con endpoints individuales y un endpoint de análisis integrado documentado mediante OpenAPI.
+\end{itemize}
+
+\section{Marco teórico}
+\subsection{Transfer Learning y clasificación visual}
+El Transfer Learning reutiliza representaciones aprendidas en un conjunto amplio para resolver una tarea específica con menos datos etiquetados. MobileNetV2 fue diseñada para ofrecer redes convolucionales eficientes mediante bloques de residuales invertidos y cuellos de botella lineales \parencite{Sandler2018}. En este proyecto se utilizó la variante preentrenada en ImageNet como extractor de características y se reemplazó la cabeza de clasificación por una salida binaria. La documentación de TensorFlow describe MobileNetV2 como una arquitectura disponible en Keras Applications, con pesos preentrenados y función de preprocesamiento asociada \parencite{TensorFlowMobileNetV2}.
+
+\subsection{Transformers y reconocimiento de entidades}
+DistilBERT es una versión compacta de BERT obtenida mediante destilación de conocimiento, diseñada para reducir tamaño y coste manteniendo una parte importante de la capacidad lingüística del modelo original \parencite{Sanh2019}. Para NER, el modelo predice una etiqueta por token. Se utiliza el esquema BIO: \texttt{B-} identifica el inicio de una entidad, \texttt{I-} su continuación y \texttt{O} los tokens fuera de entidades. La guía de Hugging Face presenta la clasificación de tokens como una tarea de ajuste fino e inferencia de modelos Transformers \parencite{HuggingFaceTokenClassification}.
+
+MaintIE es un esquema de anotación y benchmark para extracción de información en textos breves de órdenes de mantenimiento. Define cinco clases superiores --PhysicalObject, State, Process, Activity y Property-- además de categorías más específicas y relaciones \parencite{Bikaun2024}. El presente trabajo aborda reconocimiento de entidades y no extracción de relaciones ni clasificación directa de defectos de fundición.
+
+\subsection{Series temporales y LSTM Autoencoder}
+Las redes LSTM incorporan compuertas que regulan el flujo de información y permiten modelar dependencias temporales \parencite{Hochreiter1997}. Un Autoencoder aprende a reconstruir entradas; cuando se entrena con patrones de referencia, un error de reconstrucción alto puede utilizarse como indicador de anomalía. La salida no constituye por sí sola una predicción supervisada de falla futura.
+
+MetroPT-3 contiene registros multivariantes de presión, temperatura, corriente del motor y señales digitales de la unidad de producción de aire de un tren en operación. El repositorio UCI informa 1,516,948 instancias y describe el conjunto como datos temporales reales para estudios de mantenimiento predictivo y detección de anomalías \parencite{Davari2021Dataset}. Su ficha indica que existen reportes de eventos, pero no etiquetas exhaustivas para cada fila.
+
+\subsection{MLOps y despliegue}
+MLOps busca mantener trazabilidad entre código, parámetros, métricas y artefactos de cada experimento. MLflow Tracking permite registrar parámetros, métricas y archivos asociados a ejecuciones \parencite{MLflowTracking}. El Model Registry de MLflow incorpora además un ciclo de versionado y linaje para modelos registrados \parencite{MLflowRegistry}. En la implementación se registraron ejecuciones y manifiestos con identificadores y versiones de artefactos; no se afirma que exista un flujo completo de promoción entre entornos en MLflow Model Registry.
+
+FastAPI expone servicios REST y genera documentación OpenAPI con una interfaz Swagger interactiva \parencite{FastAPI}. En esta implementación, la interfaz de usuario se construye con HTML, CSS y JavaScript y es servida por la propia aplicación FastAPI. Durante la demostración, el servidor se ejecuta en Google Colab y se accede mediante un enlace proxy asociado al runtime. Colab utiliza máquinas virtuales temporales que pueden finalizar por inactividad o por límites de sesión \parencite{ColabFAQ}.
+
+\section{Metodología}
+\subsection{Diseño general}
+La metodología se organizó en tres pipelines específicos, cada uno con su propio conjunto de datos, preprocesamiento, modelo y métricas. Los módulos se integran mediante una interfaz y servicios comunes, pero conservan la procedencia de cada entrada. Esta separación evita atribuir relaciones inexistentes entre una imagen del dataset de fundición, un reporte MaintIE y una serie temporal MetroPT-3.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=8mm and 11mm,
+  box/.style={draw,rounded corners=2pt,align=center,minimum width=38mm,minimum height=10mm,font=\small,fill=blue!5},
+  model/.style={draw,rounded corners=2pt,align=center,minimum width=38mm,minimum height=12mm,font=\small,fill=green!7},
+  app/.style={draw,rounded corners=3pt,align=center,minimum width=48mm,minimum height=12mm,font=\small,fill=orange!10},
+  arrow/.style={-{Latex[length=2mm]},thick}
+]
+\node[box] (imgin) {Fotografía de pieza\\Casting Defect};
+\node[box,below=of imgin] (txtin) {Reporte de mantenimiento\\MaintIE};
+\node[box,below=of txtin] (tsin) {CSV de sensores\\MetroPT-3};
+\node[model,right=19mm of imgin] (imgm) {MobileNetV2\\Clasificación binaria};
+\node[model,right=19mm of txtin] (txtm) {DistilBERT\\NER con etiquetas BIO};
+\node[model,right=19mm of tsin] (tsm) {LSTM Autoencoder\\Error de reconstrucción};
+\node[app,right=22mm of txtm] (ui) {Interfaz web propia\\HTML + CSS + JavaScript};
+\node[box,above=of ui] (docs) {FastAPI\\/api/analyze, /predict/*, /docs};
+\draw[arrow] (imgin) -- (imgm);
+\draw[arrow] (txtin) -- (txtm);
+\draw[arrow] (tsin) -- (tsm);
+\draw[arrow] (imgm.east) -- ++(7mm,0) |- (ui.west);
+\draw[arrow] (txtm.east) -- (ui.west);
+\draw[arrow] (tsm.east) -- ++(7mm,0) |- (ui.west);
+\draw[arrow] (ui) -- (docs);
+\end{tikzpicture}
+\caption{Arquitectura lógica del sistema. Cada módulo procesa entradas independientes y presenta sus resultados en una interfaz común.}
+\label{fig:architecture}
+\end{figure*}
+
+\subsection{Módulo de imagen}
+\textbf{Datos.} Se utilizó el conjunto público \textit{Casting Product Image Data for Quality Inspection}, publicado en Kaggle. Las clases empleadas son \texttt{def\_front} (pieza defectuosa) y \texttt{ok\_front} (pieza conforme). El notebook conserva las particiones oficiales \texttt{train} y \texttt{test}; del conjunto de entrenamiento se separó un 20\% para validación, con semilla 42. El dataset se atribuye a su publicación en Kaggle y declara licencia CC BY-NC-ND 4.0 en la documentación de trabajo; no se redistribuyen imágenes en los artefactos del modelo \parencite{CastingKaggle}.
+
+\textbf{Preprocesamiento y arquitectura.} Las imágenes se redimensionaron a $224\times224$ píxeles y se procesaron en lotes de 32. Se aplicaron aumento de datos mediante volteo horizontal, rotación aleatoria de hasta 0.04 y zoom de hasta 0.08, además de pesos de clase calculados sobre el conjunto de entrenamiento. La base MobileNetV2 se inicializó con pesos ImageNet y se congeló en la primera etapa. Sobre su salida se añadieron Global Average Pooling, Dropout de 0.30 y una neurona sigmoide. Se entrenó la cabeza por un máximo de 8 épocas con Adam y tasa de aprendizaje $10^{-3}$. En la segunda etapa se descongelaron las últimas 25 capas convolucionales, manteniendo congeladas las capas Batch Normalization, y se realizó fine-tuning por un máximo de 6 épocas con tasa $10^{-5}$. Se utilizó entropía cruzada binaria, parada temprana y reducción de tasa ante estancamiento.
+
+\textbf{Selección y evaluación.} Se compararon los candidatos de base congelada y fine-tuning, seleccionando el candidato con mayor Macro-F1 de validación. El artefacto exportado identifica como seleccionado el experimento \texttt{mobilenetv2\_fine\_tuning}. La evaluación final se hizo sobre la partición oficial de test.
+
+\subsection{Módulo de texto}
+\textbf{Datos y etiquetas.} Se utilizó MaintIE, priorizando \texttt{gold\_release.json}. Se conservaron textos con entidades válidas de las cinco clases superiores: PhysicalObject, State, Process, Activity y Property. Las anotaciones se transformaron a etiquetas BIO. Debido a que algunas anotaciones de MaintIE se solapan o se anidan, se aplicó una regla reproducible de aplanamiento: priorizar el span más largo y descartar spans conflictivos. El informe reconoce esta pérdida de información como limitación.
+
+\textbf{Modelo y entrenamiento.} Se utilizó \texttt{distilbert-base-uncased} de Hugging Face mediante \texttt{AutoModelForTokenClassification}. La división se realizó por documento en 70\% entrenamiento, 15\% validación y 15\% test, con semilla 42. Se tokenizó con longitud máxima 96; batch de 16; máximo de 8 épocas; tasa de aprendizaje $3\times10^{-5}$; weight decay 0.01; y parada temprana con paciencia 2, seleccionando por F1. Los subtokens posteriores al primero y los tokens especiales se excluyeron de la pérdida mediante la etiqueta $-100$. La tarea es NER de entidades técnicas y no clasificación de todo el reporte ni diagnóstico de defectos de fundición.
+
+\subsection{Módulo de series temporales}
+\textbf{Datos y partición.} Se utilizó MetroPT-3 de UCI. El flujo conserva el orden cronológico y toma una de cada diez filas para reducir coste computacional. El primer mes del conjunto se trató como referencia: el 80\% inicial se destinó a entrenamiento y el 20\% final a calibración del umbral. Los registros posteriores se reservaron para test. El escalador StandardScaler se ajustó únicamente sobre entrenamiento y se aplicó después a calibración y test.
+
+\textbf{Variables y modelo.} El artefacto espera 16 columnas numéricas: \texttt{Unnamed: 0}, \texttt{TP2}, \texttt{TP3}, \texttt{H1}, \texttt{DV\_pressure}, \texttt{Reservoirs}, \texttt{Oil\_temperature}, \texttt{Motor\_current}, \texttt{COMP}, \texttt{DV\_eletric}, \texttt{Towers}, \texttt{MPG}, \texttt{LPS}, \texttt{Pressure\_switch}, \texttt{Oil\_level} y \texttt{Caudal\_impulses}. La columna temporal se utiliza para ordenar y asociar resultados, no como entrada numérica. Se generan ventanas de 30 observaciones. El encoder utiliza una capa LSTM de 64 unidades; el vector latente se repite 30 pasos; el decoder utiliza otra LSTM de 64 unidades con salida por secuencia y una capa TimeDistributed Dense para reconstruir las 16 variables. El modelo se optimizó con Adam, tasa $10^{-3}$, pérdida MAE, batch 256 y máximo de 12 épocas, con callbacks de checkpoint, parada temprana y reducción de tasa.
+
+\textbf{Umbral.} El error de reconstrucción por ventana se calculó como:
+\begin{equation}
+ e_i=\frac{1}{30\cdot16}\sum_{t=1}^{30}\sum_{j=1}^{16}|x_{itj}-\hat{x}_{itj}|.
+\end{equation}
+El umbral se fijó en el percentil 99.5 de los errores del conjunto de calibración. Las ventanas que superan el umbral se reportan como anomalías potenciales.
+
+\subsection{Integración y aplicación}
+La integración comparte una capa de orquestación, los tres modelos cargados en memoria y una interfaz web propia. El frontend se implementa con HTML, CSS y JavaScript y es servido directamente desde FastAPI en la ruta raíz \texttt{/}. El usuario puede proporcionar una, dos o tres modalidades; al menos una entrada es obligatoria. El endpoint \texttt{POST /api/analyze} recibe los archivos o el texto disponible y genera un informe estructurado por caso. El identificador del caso organiza la solicitud dentro de la aplicación, pero no demuestra que las entradas correspondan al mismo activo o incidente.
+
+El informe integrado presenta un resumen ejecutivo, un estado general de atención, una evaluación separada por modalidad, las evidencias cuantitativas o textuales disponibles, recomendaciones priorizadas y limitaciones. La evaluación conjunta se obtiene mediante reglas de orquestación sobre las salidas de los módulos; no corresponde a una red neuronal multimodal entrenada con registros emparejados. Por esta razón, el resultado se considera apoyo a la revisión técnica y no un diagnóstico causal o una certificación de calidad.
+
+En la modalidad textual, DistilBERT continúa realizando NER y devuelve los fragmentos identificados junto con sus categorías. De forma complementaria, la aplicación utiliza patrones lingüísticos explícitos para detectar expresiones favorables, desfavorables o críticas en el texto y producir una lectura orientativa: favorable, desfavorable, mixta o indeterminada. Esta lectura basada en reglas no es una salida aprendida por DistilBERT y no cuenta con métricas independientes de validación; debe contrastarse con el reporte original.
+
+La API documenta \texttt{GET /health}, \texttt{POST /api/analyze}, \texttt{POST /predict/image}, \texttt{POST /predict/text} y \texttt{POST /predict/sensors}. La página principal se sirve en \texttt{/} y la documentación interactiva OpenAPI/Swagger está disponible en \texttt{/docs}. Los tres modelos se cargan una sola vez al inicializar el notebook y permanecen en memoria durante la ejecución del servidor.
+
+\subsection{Construcción del informe interpretativo}
+El informe se genera a partir de las salidas disponibles, sin exigir que se carguen las tres modalidades. Para imagen se comunica la clase y las probabilidades estimadas por MobileNetV2. Para sensores se resume el número de ventanas sobre el umbral de reconstrucción, el porcentaje marcado y las variables con mayor contribución media al error. Para texto se muestran las entidades extraídas por categoría y los indicios encontrados por el componente lingüístico basado en reglas. La prioridad y las recomendaciones se asignan a partir de estas evidencias siguiendo reglas deterministas.
+
+La salida global distingue entre ausencia de alertas concluyentes, recomendación de revisión y atención prioritaria. Este estado es una síntesis operativa de resultados heterogéneos, no una puntuación probabilística común: las modalidades tienen tareas, escalas y conjuntos de datos distintos. Cuando se reciben varias modalidades, el sistema las presenta en un solo informe, pero mantiene explícita la independencia de sus fuentes.
+
+\subsection{MLOps y reproducibilidad}
+Cada módulo utiliza semilla 42 y registra parámetros, métricas y artefactos en MLflow. Los manifiestos exportados identifican modelo, versión, dataset, configuraciones y los identificadores de ejecución y exportación. Los paquetes de cada modelo mantienen versión 1.0.0; la aplicación integrada descrita en este informe corresponde a la versión 3.0.0. La trazabilidad observada es:
+\begin{itemize}
+  \item Imagen: versión 1.0.0; ejecución de fine-tuning seleccionada \texttt{56d7255874cb4e3291657fe7f3519b68}; exportación \texttt{78d4daac2fef46688535cf719c859fd9}.
+  \item Texto: versión 1.0.0; ejecución \texttt{fc0373e288e84b698d85deeb09e9a298}; exportación \texttt{efd6fbba1088419985f8514825035dbb}.
+  \item Series temporales: versión 1.0.0; ejecución \texttt{0a3dfa7a91334717979fc16eded2874b}; exportación \texttt{e35d3bbcf85e45ba8e3de2aa189ee3d9}.
+\end{itemize}
+Los identificadores se incluyen para facilitar la auditoría de los experimentos. El registro local de MLflow generado durante la sesión debe conservarse junto con el repositorio para disponer de los parámetros y artefactos completos.
+
+\section{Resultados}
+\subsection{Clasificación de imágenes}
+El manifiesto del modelo seleccionado reporta en test accuracy de 0.9958, balanced accuracy de 0.9967, precisión macro de 0.9943, recall macro de 0.9967, F1 macro de 0.9955, ROC-AUC de 0.9999 y average precision de 0.9998. Estos valores reflejan el resultado registrado para la partición de prueba del conjunto Casting Defect.
+
+Sin embargo, el mismo manifiesto contiene una inconsistencia en validación: accuracy de 0.9992 y balanced accuracy de 0.9992 coexisten con precisión macro de 0.5000, recall macro de 0.4996, F1 macro de 0.4998 y ROC-AUC no definido. Por tanto, las métricas de validación no deben interpretarse como evidencia de un rendimiento equilibrado. Antes de la defensa se recomienda revisar la correspondencia entre etiquetas, probabilidades y orden de clases del conjunto de validación. Los resultados de test se conservan como valores exportados, pero también deben interpretarse considerando esta anomalía del manifiesto.
+
+\subsection{Reconocimiento de entidades en texto}
+El manifiesto de inferencia de DistilBERT reporta precisión de 0.9140, recall de 0.9316 y F1 de 0.9228 en test, además de accuracy a nivel de token de 0.9603. Las métricas de precisión, recall y F1 se calculan con \texttt{seqeval} sobre secuencias de etiquetas BIO. En consecuencia, el resultado cuantifica el reconocimiento de entidades técnicas del corpus MaintIE y no debe compararse directamente con el accuracy de clasificación de imágenes.
+
+\subsection{Detección de anomalías temporales}
+El manifiesto del LSTM Autoencoder reporta MAE medio de reconstrucción de 1.4869, MAE mediano de 1.4860 y umbral de 0.71458. En el conjunto de prueba se analizaron 129,454 ventanas y 107,932 superaron el umbral, equivalente al 83.37\%. Se observaron cuatro intervalos de eventos reportados y el modelo marcó al menos una ventana dentro de cada intervalo; el indicador de detección por evento fue 4/4 (1.0) con referencia débil.
+
+Este indicador no equivale a una sensibilidad de 100\% por fila ni demuestra que el 83.37\% de las ventanas correspondan a fallas reales. MetroPT-3 no dispone de etiquetas exhaustivas por observación, y la alta proporción de ventanas marcadas sugiere que la distribución de test puede diferir del periodo de referencia o que el umbral requiere análisis adicional. Por ello, el resultado se reporta como detección de anomalías potenciales, no como predicción confirmada de fallas.
+
+\begin{table*}[t]
+\centering
+\caption{Resumen de resultados registrados en los manifiestos de los modelos}
+\label{tab:results}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{25mm} >{\raggedright\arraybackslash}p{45mm} X >{\raggedright\arraybackslash}p{45mm}}
+\toprule
+Módulo & Modelo y tarea & Métricas registradas & Observación de interpretación \\
+\midrule
+Imagen & MobileNetV2; clasificación binaria & Accuracy 99.58\%; balanced accuracy 99.67\%; precisión macro 99.43\%; recall macro 99.67\%; F1 macro 99.55\%; ROC-AUC 0.9999 & Test alto; manifiesto presenta inconsistencia importante en las métricas de validación. \\
+Texto & DistilBERT; NER BIO & Precisión 91.40\%; recall 93.16\%; F1 92.28\%; token accuracy 96.03\% & Métricas de entidades/token sobre MaintIE; no es clasificación de reportes completos. \\
+Series temporales & LSTM Autoencoder; detección no supervisada & MAE medio 1.4869; umbral 0.71458; 83.37\% ventanas marcadas; detección de eventos 4/4 & Eventos como referencia débil; etiquetas por fila incompletas y tasa de alertas elevada. \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\section{Discusión}
+Los resultados muestran que los tres modelos pueden abordar tareas distintas con técnicas adecuadas a cada modalidad. MobileNetV2 aprovecha pesos preentrenados y fine-tuning parcial; DistilBERT permite extraer entidades de texto técnico; y el LSTM Autoencoder modela patrones temporales sin requerir etiquetas exhaustivas durante el entrenamiento. La comparación numérica directa entre los tres módulos no es metodológicamente apropiada porque las tareas, las unidades de evaluación y las fuentes de datos son diferentes.
+
+La principal fortaleza de la solución es la disponibilidad de tres componentes entrenados y exportados, acompañados de configuraciones y métricas. La interfaz común reduce la fricción de uso y permite probar cada modalidad desde un mismo punto de acceso. La integración, no obstante, es de orquestación y acceso, no de fusión semántica entre registros: el sistema no vincula automáticamente una imagen con un reporte MaintIE o con una secuencia MetroPT-3.
+
+En imagen, la métrica de test es elevada, pero la inconsistencia de validación obliga a verificar los cálculos antes de presentar el resultado como evidencia definitiva. En texto, el corpus gold de MaintIE aporta anotaciones expertas pero tiene tamaño reducido respecto de corpora generales; además, convertir entidades anidadas a BIO plano implica descartar solapamientos. En series temporales, el 83.37\% de ventanas marcadas limita la utilidad operativa del umbral tal como está calibrado; se requiere estudiar deriva temporal, umbrales alternativos y revisión de eventos no etiquetados. También debe evaluarse la inclusión de \texttt{Unnamed: 0}, que representa el índice del registro y no un sensor físico, entre las 16 entradas del modelo.
+
+\subsection{Limitaciones}
+\begin{itemize}
+  \item Solo se implementaron tres modalidades; audio no forma parte del sistema actual.
+  \item Las fuentes de datos no describen el mismo activo industrial ni un conjunto de incidentes común.
+  \item El conjunto de fundición se concentra en dos clases y un tipo de pieza; no representa todos los defectos ni las condiciones de una planta completa.
+  \item La evaluación de texto cubre cinco clases superiores de entidad y no relaciones entre entidades.
+  \item MetroPT-3 corresponde al compresor de aire de un tren, no a una línea de fabricación de piezas; sus resultados son un módulo de supervisión de maquinaria en un contexto industrial relacionado, pero distinto.
+  \item Las métricas temporales no permiten calcular precisión y recall exhaustivos por fila; además, la elevada fracción de ventanas marcadas requiere análisis adicional.
+  \item La aplicación en Colab necesita un runtime activo; el enlace compartido es temporal y no constituye por sí solo un despliegue permanente.
+  \item Los manifiestos evidencian versiones y ejecuciones MLflow, pero el uso de un Model Registry formal y una política de promoción de versiones no están acreditados en los artefactos revisados.
+\end{itemize}
+
+\section{Despliegue}
+La aplicación se ejecuta como un servicio FastAPI con una interfaz web propia desarrollada en HTML, CSS y JavaScript. El navegador utiliza la ruta raíz para mostrar el formulario de inspección y el endpoint \texttt{/api/analyze} para solicitar el informe integrado. Los endpoints individuales permanecen disponibles para evaluar cada módulo de forma aislada. La API y la interfaz utilizan los mismos objetos de modelo cargados en memoria; no se realiza un nuevo entrenamiento durante la inferencia.
+
+\begin{table}[t]
+\centering
+\caption{Endpoints de la aplicación B10}
+\label{tab:endpoints}
+\small
+\begin{tabularx}{\columnwidth}{p{13mm} p{31mm} X}
+\toprule
+Método & Ruta & Entrada / respuesta \\
+\midrule
+GET & \texttt{/} & Interfaz web para cargar las modalidades y consultar el informe. \\
+GET & \texttt{/health} & Estado de carga de los tres modelos y columnas requeridas. \\
+POST & \texttt{/api/analyze} & Formulario multipart con imagen, texto y/o CSV; devuelve informe interpretativo integrado. \\
+POST & \texttt{/predict/image} & Imagen JPG/JPEG/PNG; devuelve clase y probabilidades. \\
+POST & \texttt{/predict/text} & JSON con \texttt{texto}; devuelve entidades NER y lectura orientativa basada en reglas. \\
+POST & \texttt{/predict/sensors} & CSV con las 16 columnas numéricas requeridas; devuelve resumen y ventanas anómalas. \\
+GET & \texttt{/docs} & Documentación interactiva OpenAPI/Swagger. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Para la demostración, el equipo ejecuta el notebook en Google Colab, verifica la carga de los tres modelos, inicia el servidor y abre el enlace proxy generado. El estado se consulta en \texttt{/health}; la documentación técnica en \texttt{/docs}. El enlace es temporal y funciona mientras el runtime permanezca activo. La aplicación acepta una, dos o tres modalidades, aunque los datos de entrada no comparten necesariamente identificadores de activo. Para un despliegue permanente se requiere trasladar la API, la interfaz y los artefactos a infraestructura persistente y configurar control de acceso, almacenamiento y monitorización.
+
+\section{Conclusiones y trabajo futuro}
+Se desarrolló una solución con tres módulos de IA: clasificación visual de piezas de fundición mediante MobileNetV2, reconocimiento de entidades técnicas con DistilBERT y detección no supervisada de anomalías con LSTM Autoencoder. Los manifiestos muestran resultados cuantitativos de prueba y contienen información de configuración, versión y trazabilidad de MLflow. La aplicación HTML servida por FastAPI proporciona una vía común de acceso a los módulos y genera informes interpretativos con evidencia y recomendaciones, manteniendo separadas las fuentes de cada modalidad.
+
+Los resultados deben interpretarse dentro del alcance específico de cada conjunto de datos. El resultado de imagen requiere revisar la inconsistencia de validación; el de texto mide NER sobre MaintIE; y el temporal señala anomalías potenciales con una alta tasa de ventanas marcadas, sin etiquetas exhaustivas por fila. La solución no realiza una fusión de registros de distintas fuentes ni confirma por sí sola fallas industriales. La lectura favorable o desfavorable de los reportes es heurística y complementaria al NER; requiere validación con reportes etiquetados antes de emplearse como clasificador operativo.
+
+Como trabajo futuro se plantea: (i) auditar métricas y correspondencia de etiquetas del módulo visual; (ii) incorporar reglas de evaluación de solapamientos y ampliar datos de texto; (iii) recalibrar el módulo temporal, revisar la variable índice y evaluar el comportamiento ante deriva; (iv) conectar datos relacionados cuando se disponga de identificadores comunes; (v) incorporar audio si se desea alcanzar cuatro modalidades; (vi) formalizar el registro de versiones en MLflow Model Registry; y (vii) desplegar la aplicación en un servicio persistente con pruebas de carga, seguridad y disponibilidad.
+
+\section*{Agradecimientos}
+[Completar si corresponde.]
+
+\printbibliography[title={Referencias}]
+
+\clearpage
+\section*{Anexos}
+\subsection*{A. Artefactos exportados}
+La Tabla~\ref{tab:artifacts} resume los artefactos principales incluidos en los paquetes de modelos utilizados para la integración.
+\begin{table}[h]
+\centering
+\caption{Artefactos principales por módulo}
+\label{tab:artifacts}
+\begin{tabularx}{\columnwidth}{p{18mm} X}
+\toprule
+Módulo & Artefactos principales \; (versión 1.0.0) \\
+\midrule
+Imagen & \texttt{image\_finetuned\_best.keras}, \texttt{image\_classes.json}, \texttt{model\_manifest.json}. \\
+Texto & Pesos \texttt{model.safetensors}, configuración, tokenizer y etiquetas BIO. \\
+Series & \texttt{temporal\_best.keras}, \texttt{industrial\_scaler.joblib}, configuración y métricas. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection*{B. Material reproducible}
+Los notebooks utilizados son:
+\begin{itemize}
+  \item \url{01_imagen_mobilenetv2_casting.ipynb}.
+  \item \url{02_texto_distilbert_maintie_ner.ipynb}.
+  \item \url{03_series_temporales_lstm_autoencoder_metropt3.ipynb}.
+  \item \url{B10_Integracion_API_HTML_Completo.ipynb}, para integración y demostración con FastAPI e interfaz web propia.
+\end{itemize}
+Los paquetes exportados contienen los pesos, configuraciones y manifiestos; para auditar completamente los experimentos también debe conservarse el registro MLflow generado durante los entrenamientos.
+
+\subsection*{C. Enlaces y evidencias que debe completar el equipo}
+\begin{itemize}
+  \item \textbf{Proyecto Overleaf:} [insertar enlace de lectura para el docente].
+  \item \textbf{Repositorio GitHub:} [insertar enlace al repositorio del proyecto].
+  \item \textbf{Evidencias de la aplicación:} incorporar capturas de la pantalla principal, estado \texttt{/health}, documentación \texttt{/docs} y una predicción funcional de cada uno de los tres módulos.
+\end{itemize}
+
+\end{document}
